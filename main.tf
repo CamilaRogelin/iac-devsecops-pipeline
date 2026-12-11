@@ -1,5 +1,6 @@
 provider "aws" {
-  region = "eu-west-1"
+ region     = "us-east-1"
+access_key = "AKIAIOSFODNN7EXAMPLE"
 }
 
 resource "aws_s3_bucket" "dados_clientes" {
