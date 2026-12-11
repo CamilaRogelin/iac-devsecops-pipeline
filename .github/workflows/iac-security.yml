@@ -1,0 +1,59 @@
+name: IaC DevSecOps Pipeline
+
+on: [push, pull_request]
+
+jobs:
+  security-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Checkout do Código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # --- 1. SECRET DETECTION (Gitleaks) ---
+      # Regra: FAIL imediato se qualquer chave/credencial for detectada
+      - name: 2. Secret Detection (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # --- 2. SAST DE INFRAESTRUTURA (Checkov) ---
+      # Regra: FAIL apenas em falhas críticas/altas
+      - name: 3. SAST - Análise de IaC (Checkov)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          quiet: true
+          soft_fail: false
+          skip_check: CKV_AWS_144,CKV_AWS_145,CKV_AWS_18,CKV_AWS_21,CKV2_AWS_61,CKV2_AWS_62,CKV_DOCKER_2,CKV_DOCKER_3
+
+      # --- 3. SCA & CONTAINER SCANNING (Trivy) ---
+      - name: 4. Build da Imagem Docker para Análise
+        run: docker build -t iac-app:test .
+
+      # Regra A: FAIL se encontrar vulnerabilidades CRITICAL ou HIGH
+      - name: 5a. SCA - Bloqueio de CVEs Críticas/Altas (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'iac-app:test'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+      # Regra B: WARNING apenas (exit-code: 0) para CVEs Médias/Baixas ou sem correção
+      - name: 5b. SCA - Aviso de CVEs Médias/Baixas (Trivy Warning)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'iac-app:test'
+          format: 'table'
+          exit-code: '0'
+          severity: 'MEDIUM,LOW'
+
+      # --- 4. TESTES CUSTOMIZADOS (Policy as Code) ---
+      # Regra: FAIL imediato se violar governança (tag Owner) ou compliance (região GDPR)
+      - name: 6. Testes Customizados de Governança e Compliance (Pytest)
+        run: |
+          pip install pytest
+          pytest -v
